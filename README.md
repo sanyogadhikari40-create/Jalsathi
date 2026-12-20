@@ -1,3 +1,4 @@
 # Jalsathi
 Hackathon 
-Sanyog
+Team Name : Aqua Nexus
+Team members : Sanyog Adhikari
