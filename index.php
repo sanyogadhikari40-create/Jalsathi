@@ -2,446 +2,767 @@
 <?php
 require_once "db.php";
 
-// Calculate demonstration flood risk
 function calculateRisk($rainfall, $waterLevel) {
-    if ($rainfall >= 100 || $waterLevel >= 5) {
-        return "CRITICAL";
-    }
-
-    if ($rainfall >= 70 || $waterLevel >= 4) {
-        return "HIGH";
-    }
-
-    if ($rainfall >= 40 || $waterLevel >= 2.5) {
-        return "MODERATE";
-    }
-
+    if ($rainfall >= 100 || $waterLevel >= 5) return "CRITICAL";
+    if ($rainfall >= 70 || $waterLevel >= 4) return "HIGH";
+    if ($rainfall >= 40 || $waterLevel >= 2.5) return "MODERATE";
     return "LOW";
 }
 
-// Automatic warning messages
-$messages = [
-    "LOW" => "Conditions are currently normal. Continue monitoring.",
-    "MODERATE" => "Moderate flood risk detected. Stay alert and monitor local conditions.",
-    "HIGH" => "High flood risk detected. Avoid vulnerable riverbank areas.",
-    "CRITICAL" => "Critical flood risk detected. Follow official emergency instructions and move to safer ground."
-];
-
-// Fetch monitoring locations and latest readings
-$sql = "SELECT l.name, l.latitude, l.longitude,
-               r.rainfall, r.water_level, r.recorded_at
-        FROM locations l
-        LEFT JOIN readings r ON l.id = r.location_id
-        WHERE r.id = (
-            SELECT MAX(r2.id)
-            FROM readings r2
-            WHERE r2.location_id = l.id
-        )
-        ORDER BY l.id";
+$sql = "
+    SELECT l.id, l.name, l.latitude, l.longitude, l.river,
+           r.rainfall, r.water_level, r.recorded_at
+    FROM locations l
+    LEFT JOIN readings r ON r.id = (
+        SELECT MAX(r2.id)
+        FROM readings r2
+        WHERE r2.location_id = l.id
+    )
+    ORDER BY l.id ASC
+";
 
 $result = $conn->query($sql);
-
 $locations = [];
 
-if ($result) {
-    while ($row = $result->fetch_assoc()) {
-
-        $row['rainfall'] = (float)($row['rainfall'] ?? 0);
-        $row['water_level'] = (float)($row['water_level'] ?? 0);
-
-        $row['risk_level'] = calculateRisk(
-            $row['rainfall'],
-            $row['water_level']
-        );
-
-        $row['alert_message'] = $messages[$row['risk_level']];
-
-        $locations[] = $row;
-    }
+if (!$result) {
+    die("Database query failed. Please check your database tables.");
 }
 
-// Dashboard statistics
-$total = count($locations);
-$high = 0;
-$critical = 0;
+while ($row = $result->fetch_assoc()) {
+    $row['rainfall'] = (float)($row['rainfall'] ?? 0);
+    $row['water_level'] = (float)($row['water_level'] ?? 0);
+    $row['risk_level'] = calculateRisk(
+        $row['rainfall'],
+        $row['water_level']
+    );
+    $locations[] = $row;
+}
+
+$mapLocations = [];
 
 foreach ($locations as $location) {
-    if ($location['risk_level'] === 'HIGH') {
-        $high++;
-    }
+    $mapLocations[] = [
+        'id' => (int)$location['id'],
+        'name' => $location['name'],
+        'latitude' => (float)$location['latitude'],
+        'longitude' => (float)$location['longitude'],
+        'rainfall' => (float)$location['rainfall'],
+        'water_level' => (float)$location['water_level'],
+        'risk_level' => $location['risk_level']
+    ];
+}
 
-    if ($location['risk_level'] === 'CRITICAL') {
-        $critical++;
-    }
+$mapJson = json_encode(
+    $mapLocations,
+    JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP
+);
+
+if ($mapJson === false) {
+    $mapJson = "[]";
 }
 ?>
 
 <!DOCTYPE html>
 <html lang="en">
-
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-
-<title>JalSathi AI | Flood Monitoring Dashboard</title>
+<title>JalSathi AI | Flood Monitoring</title>
 
 <link rel="stylesheet"
 href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
 
 <style>
 * {
-    box-sizing: border-box;
     margin: 0;
     padding: 0;
+    box-sizing: border-box;
 }
 
 body {
     font-family: Arial, sans-serif;
-    background: #071426;
-    color: #eaf3ff;
+    background: #07111f;
+    color: #e8f1fc;
+}
+
+.container {
+    width: 92%;
+    max-width: 1400px;
+    margin: auto;
 }
 
 header {
-    padding: 24px 5%;
-    background: #0d2039;
-    border-bottom: 1px solid #1e4264;
+    padding: 25px 0;
+    border-bottom: 1px solid #1e344d;
+    margin-bottom: 30px;
 }
 
 header h1 {
     color: #42baff;
-    font-size: 28px;
+    font-size: 30px;
+    margin-bottom: 8px;
 }
 
 header p {
-    color: #9eb5cc;
-    margin-top: 7px;
+    color: #9bb0c7;
+    font-size: 14px;
+    margin-top: 5px;
 }
 
-main {
-    padding: 30px 5%;
+.section-title {
+    font-size: 21px;
+    margin: 28px 0 16px;
+}
+
+.card {
+    background: linear-gradient(145deg, #14263b, #0e1c2e);
+    border: 1px solid #243c57;
+    border-radius: 13px;
+    padding: 22px;
+    margin-bottom: 16px;
 }
 
 .stats {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
-    gap: 18px;
-    margin: 25px 0;
+    grid-template-columns: repeat(5, 1fr);
+    gap: 15px;
 }
 
-.card {
-    background: #102641;
-    border: 1px solid #214566;
-    border-radius: 12px;
-    padding: 22px;
+.stat-card p {
+    color: #a9bdd3;
+    font-size: 13px;
+    margin-bottom: 13px;
 }
 
-.card p {
-    color: #a9bfd4;
-    margin-bottom: 12px;
+.stat-card h2 {
+    font-size: 32px;
 }
 
-.card h2 {
-    font-size: 30px;
-    color: #42baff;
-}
-
-.section-title {
-    margin: 30px 0 16px;
-}
+.blue { color: #42baff; }
+.green { color: #22c55e; }
+.yellow { color: #facc15; }
+.orange { color: #f97316; }
+.red { color: #ef4444; }
 
 #map {
-    height: 450px;
+    height: 480px;
     width: 100%;
-    border-radius: 12px;
-    border: 1px solid #214566;
-    margin-bottom: 30px;
+    border-radius: 10px;
     z-index: 1;
 }
 
-table {
-    width: 100%;
-    border-collapse: collapse;
-    background: #102641;
-    border-radius: 12px;
-    overflow: hidden;
+.map-info {
+    margin-top: 20px;
+    padding: 18px;
+    background: #0a192b;
+    border: 1px solid #29415c;
+    border-radius: 10px;
 }
 
-th, td {
-    padding: 15px;
-    text-align: left;
-    border-bottom: 1px solid #214566;
-}
-
-th {
+.map-info h3 {
     color: #42baff;
-}
-
-.risk {
-    font-weight: bold;
-}
-
-.LOW {
-    color: #22c55e;
-}
-
-.MODERATE {
-    color: #facc15;
-}
-
-.HIGH {
-    color: #f97316;
-}
-
-.CRITICAL {
-    color: #ff5c70;
-}
-
-.alert-card {
-    background: #102641;
-    border: 1px solid #214566;
-    border-radius: 12px;
-    padding: 20px;
+    font-size: 16px;
     margin-bottom: 15px;
 }
 
-.note {
-    margin-top: 18px;
-    color: #a9bfd4;
+.map-legend {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 12px;
+}
+
+.legend-item {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 12px;
+    border-radius: 8px;
+    background: #14263b;
+}
+
+.legend-dot {
+    width: 13px;
+    height: 13px;
+    border-radius: 50%;
+    flex-shrink: 0;
+}
+
+.legend-item strong {
     font-size: 13px;
+    display: block;
+    margin-bottom: 4px;
+}
+
+.legend-item small {
+    color: #9bb0c7;
+    font-size: 11px;
+}
+
+.map-explanation {
+    color: #9bb0c7;
+    font-size: 12px;
+    line-height: 1.7;
+    margin-top: 15px;
+}
+
+button {
+    background: #168bd2;
+    color: white;
+    border: none;
+    padding: 12px 20px;
+    border-radius: 7px;
+    cursor: pointer;
+    font-weight: bold;
+    margin-top: 15px;
+}
+
+button:hover {
+    background: #0872b5;
+}
+
+.details p {
+    margin-top: 13px;
+    color: #c4d4e6;
     line-height: 1.6;
 }
 
-footer {
-    padding: 25px 5%;
-    color: #91a8bd;
+#simulation-status {
+    margin-top: 14px;
+    color: #facc15;
+    line-height: 1.6;
 }
 
-@media(max-width: 650px) {
-    main {
-        overflow-x: auto;
+.location-table {
+    width: 100%;
+    border-collapse: collapse;
+    margin-top: 10px;
+}
+
+.location-table th,
+.location-table td {
+    padding: 14px 12px;
+    text-align: left;
+    border-bottom: 1px solid #29415c;
+    font-size: 14px;
+}
+
+.location-table th {
+    color: #42baff;
+    background: #102137;
+}
+
+.location-table tr:hover {
+    background: #172c43;
+}
+
+.alert-card {
+    border-left: 4px solid #ef4444;
+    margin-bottom: 12px;
+}
+
+.alert-card p {
+    margin-top: 8px;
+    color: #c4d4e6;
+    line-height: 1.5;
+}
+
+.disclaimer {
+    margin: 25px 0;
+    padding: 17px;
+    background: #19283a;
+    border: 1px solid #42516a;
+    border-radius: 10px;
+    color: #c4d4e6;
+    font-size: 13px;
+    line-height: 1.7;
+}
+
+footer {
+    text-align: center;
+    color: #8298b1;
+    padding: 25px 0;
+    border-top: 1px solid #1e344d;
+    margin-top: 35px;
+    font-size: 13px;
+}
+
+.leaflet-popup-content-wrapper,
+.leaflet-popup-tip {
+    background: #14263b;
+    color: #e8f1fc;
+}
+
+@media(max-width: 950px) {
+    .stats {
+        grid-template-columns: repeat(2, 1fr);
     }
 
-    table {
-        min-width: 600px;
+    .map-legend {
+        grid-template-columns: repeat(2, 1fr);
+    }
+}
+
+@media(max-width: 550px) {
+    .stats,
+    .map-legend {
+        grid-template-columns: 1fr;
+    }
+
+    #map {
+        height: 350px;
+    }
+
+    .container {
+        width: 94%;
     }
 }
 </style>
 </head>
 
 <body>
+<div class="container">
 
 <header>
     <h1>JalSathi AI</h1>
-    <p>Smart Flood Monitoring & Early Warning System</p>
+    <p>Smart Flood Monitoring and Early Warning System</p>
+    <p>Koshi River Monitoring Area, Nepal</p>
 </header>
 
-<main>
+<h2 class="section-title">Monitoring Overview</h2>
 
-    <h2>Monitoring Dashboard</h2>
-
-    <p style="color:#9eb5cc; margin-top:10px;">
-        Selected monitoring points along the Koshi River, Nepal
-    </p>
-
-    <!-- Dashboard statistics -->
-
-    <div class="stats">
-
-        <div class="card">
-            <p>Monitoring Locations</p>
-            <h2><?= $total ?></h2>
-        </div>
-
-        <div class="card">
-            <p>High Risk Locations</p>
-            <h2><?= $high ?></h2>
-        </div>
-
-        <div class="card">
-            <p>Critical Risk Locations</p>
-            <h2><?= $critical ?></h2>
-        </div>
-
+<div class="stats">
+    <div class="card stat-card">
+        <p>Total Monitoring Locations</p>
+        <h2 class="blue" id="total-count">0</h2>
     </div>
 
-    <!-- Interactive map -->
+    <div class="card stat-card">
+        <p>Low Risk Locations</p>
+        <h2 class="green" id="low-count">0</h2>
+    </div>
 
-    <h2 class="section-title">Koshi River Monitoring Map</h2>
+    <div class="card stat-card">
+        <p>Moderate Risk Locations</p>
+        <h2 class="yellow" id="moderate-count">0</h2>
+    </div>
 
-    <div id="map"></div>
-    <!-- Selected Location Details -->
-<div class="card" id="location-details" style="margin-bottom:30px;">
-    <h2 style="color:#42baff; margin-bottom:15px;">
-        Location Details
-    </h2>
+    <div class="card stat-card">
+        <p>High Risk Locations</p>
+        <h2 class="orange" id="high-count">0</h2>
+    </div>
 
-    <p id="detail-name">Select a marker on the map.</p>
-
-    <p id="detail-rainfall" style="margin-top:10px;"></p>
-    <p id="detail-water" style="margin-top:10px;"></p>
-    <p id="detail-risk" style="margin-top:10px;"></p>
-
-    <p id="detail-warning" style="margin-top:12px; line-height:1.6;"></p>
+    <div class="card stat-card">
+        <p>Critical Risk Locations</p>
+        <h2 class="red" id="critical-count">0</h2>
+    </div>
 </div>
 
-    <!-- Monitoring data table -->
+<h2 class="section-title">Flood Alert Simulation</h2>
 
-    <h2 class="section-title">Flood Monitoring Data</h2>
+<div class="card">
+    <h3 class="blue">Simulate Rising Water Levels</h3>
 
-    <table>
-        <tr>
-            <th>Location</th>
-            <th>Rainfall (mm)</th>
-            <th>Water Level (m)</th>
-            <th>Risk Level</th>
-        </tr>
-
-        <?php foreach ($locations as $location): ?>
-
-        <tr>
-            <td><?= htmlspecialchars($location['name']) ?></td>
-
-            <td><?= number_format($location['rainfall'], 2) ?></td>
-
-            <td><?= number_format($location['water_level'], 2) ?></td>
-
-            <td class="risk <?= htmlspecialchars($location['risk_level']) ?>">
-                <?= htmlspecialchars($location['risk_level']) ?>
-            </td>
-        </tr>
-
-        <?php endforeach; ?>
-
-    </table>
-
-    <!-- Automatic warning panel -->
-
-    <h2 class="section-title">Flood Early Warning Alerts</h2>
-
-    <?php foreach ($locations as $location): ?>
-
-    <div class="alert-card"
-         style="border-left:5px solid
-         <?= $location['risk_level'] === 'CRITICAL' ? '#ef4444' :
-         ($location['risk_level'] === 'HIGH' ? '#f97316' :
-         ($location['risk_level'] === 'MODERATE' ? '#facc15' : '#22c55e')) ?>;">
-
-        <h3 class="<?= htmlspecialchars($location['risk_level']) ?>">
-            <?= htmlspecialchars($location['risk_level']) ?> RISK
-        </h3>
-
-        <p>
-            <strong>Location:</strong>
-            <?= htmlspecialchars($location['name']) ?>
-        </p>
-
-        <p>
-            <?= htmlspecialchars($location['alert_message']) ?>
-        </p>
-
-        <p class="note">
-            Reading time:
-            <?= htmlspecialchars($location['recorded_at'] ?? 'Not available') ?>
-        </p>
-
-    </div>
-
-    <?php endforeach; ?>
-
-    <p class="note">
-        Demonstration notice: All readings and risk thresholds are
-        illustrative prototype data. They are not live sensor readings,
-        validated flood predictions or official emergency warnings.
+    <p style="color:#a9bdd3; margin-top:12px;">
+        Demonstrate how JalSathi AI responds when water levels rise.
     </p>
 
-</main>
+    <button onclick="simulateWaterRise()">
+        Simulate Water-Level Rise
+    </button>
+
+    <button onclick="resetSimulation()" style="background:#475569;">
+        Reset Simulation
+    </button>
+
+    <p id="simulation-status">Simulation not started.</p>
+</div>
+
+<h2 class="section-title">Interactive Flood Risk Map</h2>
+
+<div class="card">
+    <div id="map"></div>
+
+    <div class="map-info">
+        <h3>Flood Risk Map Legend</h3>
+
+        <div class="map-legend">
+            <div class="legend-item">
+                <span class="legend-dot" style="background:#22c55e;"></span>
+                <div>
+                    <strong style="color:#22c55e;">LOW RISK</strong>
+                    <small>Low demo risk level</small>
+                </div>
+            </div>
+
+            <div class="legend-item">
+                <span class="legend-dot" style="background:#facc15;"></span>
+                <div>
+                    <strong style="color:#facc15;">MODERATE</strong>
+                    <small>Continue monitoring</small>
+                </div>
+            </div>
+
+            <div class="legend-item">
+                <span class="legend-dot" style="background:#f97316;"></span>
+                <div>
+                    <strong style="color:#f97316;">HIGH RISK</strong>
+                    <small>Elevated demo risk</small>
+                </div>
+            </div>
+
+            <div class="legend-item">
+                <span class="legend-dot" style="background:#ef4444;"></span>
+                <div>
+                    <strong style="color:#ef4444;">CRITICAL</strong>
+                    <small>Highest demo risk level</small>
+                </div>
+            </div>
+        </div>
+
+        <p class="map-explanation">
+            <strong>How to read the map:</strong>
+            Each coloured marker represents a monitoring location.
+            The surrounding circle represents an illustrative
+            demonstration risk zone. Click any marker to view its
+            rainfall, water level and calculated risk category.
+            These circles are not official flood boundaries.
+        </p>
+    </div>
+</div>
+
+<h2 class="section-title">Monitoring Location Details</h2>
+
+<div class="card details">
+    <h3 class="blue" id="detail-name">Select a map marker</h3>
+    <p id="detail-rainfall">Rainfall: --</p>
+    <p id="detail-water">Water Level: --</p>
+    <p id="detail-risk">Risk Level: --</p>
+    <p id="detail-warning">Warning: --</p>
+</div>
+
+<h2 class="section-title">Monitoring Data</h2>
+
+<div class="card" style="overflow-x:auto;">
+    <table class="location-table">
+        <thead>
+            <tr>
+                <th>Location</th>
+                <th>Rainfall</th>
+                <th>Water Level</th>
+                <th>Risk</th>
+            </tr>
+        </thead>
+        <tbody id="location-table-body"></tbody>
+    </table>
+</div>
+
+<h2 class="section-title">Flood Risk Warnings</h2>
+
+<div id="alerts-container"></div>
+
+<div class="disclaimer">
+    <strong>Demonstration Notice:</strong>
+    This prototype currently uses demonstration readings.
+    Risk thresholds and map zones are illustrative and are not
+    scientifically validated flood forecasts or official hazard
+    boundaries. The simulation does not represent live sensor data.
+    No locations or routes shown are verified safe evacuation points.
+    Always follow official government warnings and local emergency
+    instructions.
+</div>
 
 <footer>
-    © 2026 JalSathi AI | Student Hackathon Prototype
+    JalSathi AI | Student Hackathon Prototype
+    <br>
+    Smart Flood Monitoring and Early Warning System
 </footer>
+
+</div>
 
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 
 <script>
+const originalLocations = <?= $mapJson ?>;
 
-// Initialize map
+let locations = JSON.parse(JSON.stringify(originalLocations));
+let selectedLocationId = null;
+
+const riskColors = {
+    LOW: '#22c55e',
+    MODERATE: '#facc15',
+    HIGH: '#f97316',
+    CRITICAL: '#ef4444'
+};
+
 const map = L.map('map').setView([26.72, 87.07], 10);
 
-// OpenStreetMap layer
 L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-    attribution: '&copy; OpenStreetMap contributors'
+    attribution: '&copy; OpenStreetMap contributors',
+    maxZoom: 19
 }).addTo(map);
 
-// PHP data transferred to JavaScript
-const locations = <?= json_encode(
-    $locations,
-    JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT
-) ?>;
+let mapLayers = [];
 
-// Marker colours
-const colors = {
-    LOW: '#22c55e',
-    MODERATE: '#facc15',
-    HIGH: '#f97316',
-    CRITICAL: '#ef4444'
-};
+function calculateRisk(rainfall, waterLevel) {
+    if (rainfall >= 100 || waterLevel >= 5) return 'CRITICAL';
+    if (rainfall >= 70 || waterLevel >= 4) return 'HIGH';
+    if (rainfall >= 40 || waterLevel >= 2.5) return 'MODERATE';
+    return 'LOW';
+}
 
-// Display monitoring locations
-locations.forEach(location => {
+function getWarning(risk) {
+    const warnings = {
+        LOW: 'Conditions are within the low-risk demonstration range.',
+        MODERATE: 'Moderate demo risk detected. Continue monitoring.',
+        HIGH: 'High demo risk detected. Follow official local warnings.',
+        CRITICAL: 'Critical demo risk detected. Follow official emergency guidance.'
+    };
 
-    const color = colors[location.risk_level] || '#22c55e';
+    return warnings[risk];
+}
 
-    const marker = L.circleMarker(
-        [location.latitude, location.longitude],
-        {
-            radius: 10,
-            color: color,
-            fillColor: color,
-            fillOpacity: 0.9,
-            weight: 2
-        }
-    ).addTo(map);
+function selectLocation(location) {
+    selectedLocationId = location.id;
 
-    const popup = `
-        <b>${location.name}</b><br>
-        Rainfall: ${location.rainfall.toFixed(2)} mm<br>
-        Water level: ${location.water_level.toFixed(2)} m<br>
-        Risk: <b>${location.risk_level}</b><br>
-        Warning: ${location.alert_message}
-    `;
+    document.getElementById('detail-name').textContent = location.name;
 
-    marker.bindPopup(popup);
+    document.getElementById('detail-rainfall').textContent =
+        'Rainfall: ' + location.rainfall.toFixed(2) + ' mm';
 
-marker.on('click', function () {
+    document.getElementById('detail-water').textContent =
+        'Water Level: ' + location.water_level.toFixed(2) + ' m';
 
-    document.getElementById('detail-name').innerHTML =
-        '<strong>Location:</strong> ' + location.name;
+    const riskElement = document.getElementById('detail-risk');
 
-    document.getElementById('detail-rainfall').innerHTML =
-        '<strong>Rainfall:</strong> ' + location.rainfall.toFixed(2) + ' mm';
+    riskElement.textContent = 'Risk Level: ' + location.risk_level;
+    riskElement.style.color = riskColors[location.risk_level];
 
-    document.getElementById('detail-water').innerHTML =
-        '<strong>Water Level:</strong> ' + location.water_level.toFixed(2) + ' m';
+    document.getElementById('detail-warning').textContent =
+        'Warning: ' + getWarning(location.risk_level);
+}
 
-    const riskColors = {
-    LOW: '#22c55e',
-    MODERATE: '#facc15',
-    HIGH: '#f97316',
-    CRITICAL: '#ef4444'
-};
+function updateStatistics() {
+    const counts = {
+        LOW: 0,
+        MODERATE: 0,
+        HIGH: 0,
+        CRITICAL: 0
+    };
 
-document.getElementById('detail-risk').innerHTML =
-    '<strong>Risk Level:</strong> <span style="color:' +
-    riskColors[location.risk_level] + '; font-weight:bold;">' +
-    location.risk_level + '</span>';
+    locations.forEach(location => {
+        counts[location.risk_level]++;
+    });
 
-    document.getElementById('detail-warning').innerHTML =
-        '<strong>Warning:</strong> ' + location.alert_message;
+    document.getElementById('total-count').textContent = locations.length;
+    document.getElementById('low-count').textContent = counts.LOW;
+    document.getElementById('moderate-count').textContent = counts.MODERATE;
+    document.getElementById('high-count').textContent = counts.HIGH;
+    document.getElementById('critical-count').textContent = counts.CRITICAL;
+}
 
-});
+function updateTable() {
+    const tbody = document.getElementById('location-table-body');
+    tbody.innerHTML = '';
 
-});
+    locations.forEach(location => {
+        const row = document.createElement('tr');
 
+        row.innerHTML = `
+            <td>${escapeHTML(location.name)}</td>
+            <td>${location.rainfall.toFixed(2)} mm</td>
+            <td>${location.water_level.toFixed(2)} m</td>
+            <td style="color:${riskColors[location.risk_level]}; font-weight:bold;">
+                ${location.risk_level}
+            </td>
+        `;
+
+        tbody.appendChild(row);
+    });
+}
+
+function updateAlerts() {
+    const container = document.getElementById('alerts-container');
+    container.innerHTML = '';
+
+    const warningLocations = locations.filter(location =>
+        location.risk_level === 'HIGH' ||
+        location.risk_level === 'CRITICAL'
+    );
+
+    if (warningLocations.length === 0) {
+        container.innerHTML =
+            '<div class="card">No high-risk or critical demonstration warnings.</div>';
+        return;
+    }
+
+    warningLocations.forEach(location => {
+        const color = riskColors[location.risk_level];
+        const card = document.createElement('div');
+
+        card.className = 'card alert-card';
+        card.style.borderLeftColor = color;
+
+        const heading = document.createElement('h3');
+        heading.style.color = color;
+        heading.textContent =
+            location.risk_level + ' RISK — ' + location.name;
+
+        const message = document.createElement('p');
+        message.textContent = getWarning(location.risk_level);
+
+        const water = document.createElement('p');
+        water.textContent =
+            'Water Level: ' + location.water_level.toFixed(2) + ' m';
+
+        card.appendChild(heading);
+        card.appendChild(message);
+        card.appendChild(water);
+
+        container.appendChild(card);
+    });
+}
+
+function escapeHTML(value) {
+    return String(value).replace(/[&<>"']/g, function(char) {
+        return {
+            '&': '&amp;',
+            '<': '&lt;',
+            '>': '&gt;',
+            '"': '&quot;',
+            "'": '&#039;'
+        }[char];
+    });
+}
+
+function updateMap() {
+    mapLayers.forEach(layer => map.removeLayer(layer));
+    mapLayers = [];
+
+    locations.forEach(location => {
+        const color = riskColors[location.risk_level];
+
+        const radius = {
+            LOW: 500,
+            MODERATE: 800,
+            HIGH: 1100,
+            CRITICAL: 1400
+        }[location.risk_level];
+
+        const zone = L.circle(
+            [location.latitude, location.longitude],
+            {
+                radius: radius,
+                color: color,
+                fillColor: color,
+                fillOpacity: 0.16,
+                weight: 2
+            }
+        ).addTo(map);
+
+        const marker = L.circleMarker(
+            [location.latitude, location.longitude],
+            {
+                radius: 9,
+                color: '#ffffff',
+                weight: 2,
+                fillColor: color,
+                fillOpacity: 1
+            }
+        ).addTo(map);
+
+        const popup = `
+            <strong>${escapeHTML(location.name)}</strong><br>
+            Rainfall: ${location.rainfall.toFixed(2)} mm<br>
+            Water Level: ${location.water_level.toFixed(2)} m<br>
+            Risk: <strong style="color:${color}">
+                ${location.risk_level}
+            </strong><br>
+            Warning: ${escapeHTML(getWarning(location.risk_level))}
+        `;
+
+        marker.bindPopup(popup);
+
+        marker.on('click', function() {
+            selectLocation(location);
+        });
+
+        zone.on('click', function() {
+            selectLocation(location);
+        });
+
+        mapLayers.push(zone, marker);
+    });
+}
+
+function refreshDashboard() {
+    updateStatistics();
+    updateTable();
+    updateAlerts();
+    updateMap();
+
+    if (locations.length > 0) {
+        const selected = locations.find(
+            location => location.id === selectedLocationId
+        ) || locations[0];
+
+        selectLocation(selected);
+    }
+}
+
+function simulateWaterRise() {
+    if (locations.length === 0) {
+        document.getElementById('simulation-status').textContent =
+            'No monitoring locations available.';
+        return;
+    }
+
+    locations.forEach(location => {
+        location.water_level += 0.8;
+
+        location.risk_level = calculateRisk(
+            location.rainfall,
+            location.water_level
+        );
+    });
+
+    refreshDashboard();
+
+    const highestRisk = ['CRITICAL', 'HIGH', 'MODERATE', 'LOW']
+        .find(risk => locations.some(
+            location => location.risk_level === risk
+        ));
+
+    document.getElementById('simulation-status').textContent =
+        'Simulation active: All demonstration water levels increased by 0.8 m. Highest risk: ' +
+        highestRisk + '.';
+
+    alert(
+        'JalSathi AI — DEMO ALERT\n\n' +
+        'Simulated water levels increased by 0.8 metres.\n' +
+        'Highest calculated demo risk: ' + highestRisk +
+        '\n\nThis is a demonstration, not a real flood warning.'
+    );
+}
+
+function resetSimulation() {
+    locations = JSON.parse(JSON.stringify(originalLocations));
+
+    document.getElementById('simulation-status').textContent =
+        'Simulation reset. Original demonstration readings restored.';
+
+    refreshDashboard();
+}
+
+refreshDashboard();
+
+if (locations.length > 0) {
+    const bounds = locations.map(location => [
+        location.latitude,
+        location.longitude
+    ]);
+
+    map.fitBounds(bounds, { padding: [35, 35] });
+}
 </script>
 
 </body>
