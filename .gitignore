@@ -1,0 +1,13 @@
+# Local database configuration
+db.php
+
+# Temporary testing
+test.php
+
+# Database backups
+*.sql
+*.sql.gz
+
+# System files
+.DS_Store
+Thumbs.db
