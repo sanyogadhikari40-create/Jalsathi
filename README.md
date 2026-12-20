@@ -1,4 +1,4 @@
-# Jalsathi<hr>
+# Jalsathi
 <h1 align="center">Jalsathi</h1>
 Team Name : Aqua Nexus <br>
 Team members : <br>
