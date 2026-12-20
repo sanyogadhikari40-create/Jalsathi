@@ -269,6 +269,20 @@ footer {
     <h2 class="section-title">Koshi River Monitoring Map</h2>
 
     <div id="map"></div>
+    <!-- Selected Location Details -->
+<div class="card" id="location-details" style="margin-bottom:30px;">
+    <h2 style="color:#42baff; margin-bottom:15px;">
+        Location Details
+    </h2>
+
+    <p id="detail-name">Select a marker on the map.</p>
+
+    <p id="detail-rainfall" style="margin-top:10px;"></p>
+    <p id="detail-water" style="margin-top:10px;"></p>
+    <p id="detail-risk" style="margin-top:10px;"></p>
+
+    <p id="detail-warning" style="margin-top:12px; line-height:1.6;"></p>
+</div>
 
     <!-- Monitoring data table -->
 
@@ -397,6 +411,34 @@ locations.forEach(location => {
     `;
 
     marker.bindPopup(popup);
+
+marker.on('click', function () {
+
+    document.getElementById('detail-name').innerHTML =
+        '<strong>Location:</strong> ' + location.name;
+
+    document.getElementById('detail-rainfall').innerHTML =
+        '<strong>Rainfall:</strong> ' + location.rainfall.toFixed(2) + ' mm';
+
+    document.getElementById('detail-water').innerHTML =
+        '<strong>Water Level:</strong> ' + location.water_level.toFixed(2) + ' m';
+
+    const riskColors = {
+    LOW: '#22c55e',
+    MODERATE: '#facc15',
+    HIGH: '#f97316',
+    CRITICAL: '#ef4444'
+};
+
+document.getElementById('detail-risk').innerHTML =
+    '<strong>Risk Level:</strong> <span style="color:' +
+    riskColors[location.risk_level] + '; font-weight:bold;">' +
+    location.risk_level + '</span>';
+
+    document.getElementById('detail-warning').innerHTML =
+        '<strong>Warning:</strong> ' + location.alert_message;
+
+});
 
 });
 
